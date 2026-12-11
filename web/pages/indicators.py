@@ -151,7 +151,7 @@ def load_kline_data(symbol, source='yfinance', period=_KLINE_PERIOD):
 
 
 def _normalize_index(df):
-    """把 time_key 提为 DatetimeIndex：排序、去重，供绘图与指标计算共用。"""
+    """把索引归一为 naive 市场本地时间，排序、去重后供绘图与指标计算共用。"""
     if isinstance(df.index, pd.MultiIndex):
         df = df.reset_index()
 
@@ -159,12 +159,19 @@ def _normalize_index(df):
         (c for c in ('time_key', 'datetime', 'date') if c in df.columns), None)
     if time_col is not None:
         df = df.copy()
-        df[time_col] = pd.to_datetime(df[time_col])
+        time_values = pd.to_datetime(df[time_col])
+        if time_values.dt.tz is not None:
+            # 旧分钟文件已使用交易所本地时区，只去时区标记，不做 UTC 换算
+            time_values = time_values.dt.tz_localize(None)
+        df[time_col] = time_values
         df = df.sort_values(time_col)
         df = df.drop_duplicates(subset=time_col, keep='last')
         return df.set_index(time_col)
 
     if isinstance(df.index, pd.DatetimeIndex):
+        df = df.copy()
+        if df.index.tz is not None:
+            df.index = df.index.tz_localize(None)
         df = df.sort_index()
         return df[~df.index.duplicated(keep='last')]
     return df
@@ -503,19 +510,18 @@ def update_symbol_options(source, current_value):
 def update_chart(n_clicks, selected_indicators, red_up, symbol, source, period):
     """更新K线图表与 HTML 图例条"""
     selected = selected_indicators or []
-    legend = _build_legend(selected, red_up)
 
     if not symbol:
-        return _message_figure("请选择股票代码后加载数据"), legend
+        return _message_figure("请选择股票代码后加载数据"), []
 
     try:
         df = load_kline_data(symbol, source)
         if df.empty:
             return _message_figure(
-                f"未找到数据：{source} / {symbol} / {_KLINE_PERIOD}"), legend
+                f"未找到数据：{source} / {symbol} / {_KLINE_PERIOD}"), []
         df = _normalize_index(df)
         if df.empty:
-            return _message_figure(f"{symbol} 数据为空"), legend
+            return _message_figure(f"{symbol} 数据为空"), []
 
         # 指标先在全量数据上计算，截取区间时不受暖机期影响
         results = {}
@@ -524,11 +530,14 @@ def update_chart(n_clicks, selected_indicators, red_up, symbol, source, period):
                 results[name] = _compute_indicator(df, name)
             except Exception:
                 logger.exception("计算指标失败: %s", name)
+        # 图和图例共用成功计算的指标集合，失败项不占空子图、不进图例
+        drawn = [name for name in selected if name in results]
 
         view = _slice_range(df, period)
         if view.empty:
-            return _message_figure("所选时间范围内没有数据"), legend
-        return _build_figure(view, results, selected, red_up), legend
+            return _message_figure("所选时间范围内没有数据"), []
+        return (_build_figure(view, results, drawn, red_up),
+                _build_legend(drawn, red_up))
     except Exception as exc:
         logger.exception("生成K线图失败: %s %s", source, symbol)
-        return _message_figure(f"图表生成失败：{exc}"), legend
+        return _message_figure(f"图表生成失败：{exc}"), []
