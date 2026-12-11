@@ -82,6 +82,7 @@
 | DM1–DM4 | 体检返回 coroutine（恒为真）、配置校验 `all(...)` 漏检单字段、批量取数静默丢标的、结果顺序随 client | 回退 `async def health_check` → DM1 报 `a coroutine was expected`；回退逐项校验 → DM2 `DID NOT RAISE ImportError`（期望指向 `Futu_TrdEnv`）；回退缺失告警 → DM4a 日志里没有 `HK.00763`；回退按输入顺序组装 → DM4b `[...] != REQUESTED` | ✓ |
 | SCT1–SCT7 | 技术条件：MACD 两条件用 `EMA(span=...)` 拼错、从未生效；其余条件的触发/不触发方向 | 回退 `macd.py` 到 `EMA(span=)` → SCT1 抛 `TypeError: unexpected keyword argument 'span'`；SCT1b–SCT7 为保护性灯（正反样本交叉断言） | ✓ |
 | W1–W4 | 页面辅助：关注列表缺失/损坏被裸 `except: pass` 静默、筛选配置往返、K线页旁路 `adj_close` 归一 | 回退 W3 的 `logger.exception` → 无 `读取关注列表失败` 日志；回退 `load_kline_data` 的 `normalize_adj_close` → W4 红（`0 未归一：[0, 0]`）；W1 / W2 为保护性灯 | ✓ |
+| W14–W19 | 指标页：trace 数与高度、空/缺失数据、数据源切换、旧 `adj_close=0`、指标计算失败、时区归一 | 回退 `_build_figure` 的固定高度 → W14 红（高度不是 490/714）；去掉 `update_chart` 的 `drawn` 过滤 → W18 图例多出 RSI；回退 `_normalize_index` 的 `tz_localize(None)` → W19 红（`tz` 非空 / 首根变 01:30） | ✓ |
 | DOC1 / DP1 | 已移除符号（`OrderExecutor` / `loguru` / `FastAPI` 等）在 README、docs 回潮；`requirements.txt` 与 `pyproject` 依赖漂移 | 保护性灯（加灯时即绿）：命中时分别报「仍提到已移除的 X」与「仅 pyproject 有 / 仅 requirements 有」差集 | ✓ |
 | ADJ0–ADJ3 / NET1 | `adj_close` 语义：yfinance 源真值被覆盖成 0、缺列补 0（应补 NaN）、helper 就地改入参；NET1 校验 Yahoo 真值确实不同于 close | 回退 `with_adj_close` → ADJ0 得 `[0, 0, 0]`、ADJ2 `isna().all()` 失败、ADJ3 `"adj_close" not in df.columns` 失败；回退成无条件 `= 0` → ADJ1 的 `9.5` 被抹掉；NET1 需 `NET_TESTS=1` 才跑 | ✓ |
 
@@ -91,7 +92,8 @@ R1 之后，L4b / L4b2 的绿依赖 L4c 的声明式装配；本表记录的是�
 
 - 无测试依赖缺口（`date_utils` 的 `holidays` 已落地）。
 - 覆盖缺口（未测 ≠ 干净）：`data_manager` 的 `get_market_snapshot`、财报接口、实时回调，
-  以及 `web/` 的 Dash 回调层都没有灯；`futu` 的真实网络路径只有 NET1 一条（需 `NET_TESTS=1`）。
+  以及 `web/` 的 Dash 回调层大部分没有灯（指标页 W14–W19 已覆盖，其余页面仍缺）；
+  `futu` 的真实网络路径只有 NET1 一条（需 `NET_TESTS=1`）。
 
 运行：
 
