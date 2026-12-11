@@ -72,6 +72,7 @@
 - **拒绝 naive 的带时分秒输入**（如 `datetime.now()`）：抛 `ValueError`。naive 一律按市场本地时间解释会埋雷——上海时间直接传给 US 会整体偏一天；
 - `is_trading_time` 只接受 tz-aware 时刻，不接受 naive `datetime`；`session_date` 接受上面的日期型入参或 tz-aware 时刻，按上述规则换算；
 - 对外返回的日期统一为 naive 的 session date（`datetime64[ns]`，零点），不带时区；时区换算只在边界层完成。
+- 行情数据（历史 K 线）的 `time_key` 同样是 naive 市场本地时间：日线为零点，分钟线为交易所墙钟时间。跨市场分钟线不能直接按 `time_key` 对齐，属应用层责任，见 [数据模块开发指南](数据模块开发指南.md#返回数据格式与跨市场对齐约定)。
 
 示例：上海 11-13 08:00，纽约为 11-12 19:00，美股 session date 是 11-12，不是 11-13。需要「下一个 session」时，对 session date 调用 `next_trading_day`，不要直接拿上海日期查。
 

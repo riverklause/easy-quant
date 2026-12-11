@@ -176,6 +176,24 @@ def infer_market(symbol: Any) -> Optional[str]:
     return None
 
 
+def group_by_market(symbols: Iterable[Any]) -> Dict[Optional[str], List[Any]]:
+    """按市场对股票代码分组，保持市场首次出现的顺序。
+
+    无法识别市场的代码归入 None 组。批量下载按市场分组，避免不同市场的
+    naive 分钟时间被对齐到同一时间轴。
+
+    Args:
+        symbols: 股票代码可迭代对象
+
+    Returns:
+        市场 -> 该市场的代码列表
+    """
+    groups: Dict[Optional[str], List[Any]] = {}
+    for symbol in symbols:
+        groups.setdefault(infer_market(symbol), []).append(symbol)
+    return groups
+
+
 def _minus_years(day: date, years: int) -> date:
     try:
         return day.replace(year=day.year - years)

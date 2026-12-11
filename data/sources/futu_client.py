@@ -12,7 +12,7 @@ import futu as ft
 from futu import Market, SecurityType, SimpleFilter, AccumulateFilter, StockField, SortDir, RET_OK
 from ..base_client import BaseDataSourceClient
 from .adj_close import with_adj_close
-from utils.trading_calendar import normalize_market, normalize_trading_days_payload
+from utils.trading_calendar import normalize_market, normalize_trading_days_payload, group_by_market
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
@@ -186,7 +186,8 @@ class FutuAPIClient(BaseDataSourceClient):
                 # 设置多级索引(time_key, code)
                 df.set_index(['time_key', 'code'], inplace=True)
                 df = with_adj_close(df)          # autype=NONE 没有复权列 → NaN
-                return df[['open', 'high', 'low', 'close', 'volume', 'adj_close']]
+                # 与 yfinance 对齐：统一按 (time_key, code) 排序后再返回
+                return df[['open', 'high', 'low', 'close', 'volume', 'adj_close']].sort_index()
             else:
                 raise Exception(f"Futu获取历史数据失败: {data}")
                 
@@ -264,25 +265,25 @@ class FutuAPIClient(BaseDataSourceClient):
             Exception: 数据获取过程中出现错误时抛出
         """
         results = []
-        
-        # 使用异步方式并发获取
-        tasks = []
-        for symbol in symbols:
-            task = self.get_historical_data(symbol, start_date, end_date, adjusted, period)
-            tasks.append(task)
-        
-        # 等待所有任务完成
-        completed_tasks = await asyncio.gather(*tasks, return_exceptions=True)
-        
-        for i, result in enumerate(completed_tasks):
-            symbol = symbols[i]
-            if isinstance(result, Exception):
-                logger.error(f"获取{symbol}数据失败: {result}")
-            elif not result.empty:
 
-                result = result.reset_index()
-                result = result.set_index(['time_key', 'code'])
-                results.append(result)
+        # 按市场分组下载：同一批任务只处理一个市场，避免不同市场的
+        # naive 分钟时间混在同一批里被误当作同一时间轴。
+        for market_symbols in group_by_market(symbols).values():
+            tasks = [
+                self.get_historical_data(symbol, start_date, end_date, adjusted, period)
+                for symbol in market_symbols
+            ]
+
+            # 等待该市场所有任务完成
+            completed_tasks = await asyncio.gather(*tasks, return_exceptions=True)
+
+            for symbol, result in zip(market_symbols, completed_tasks):
+                if isinstance(result, Exception):
+                    logger.error(f"获取{symbol}数据失败: {result}")
+                elif not result.empty:
+                    result = result.reset_index()
+                    result = result.set_index(['time_key', 'code'])
+                    results.append(result)
         
         # 垂直合并所有数据
         if results:

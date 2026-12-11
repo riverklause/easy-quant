@@ -10,6 +10,7 @@ import logging
 
 from ..base_client import BaseDataSourceClient
 from .adj_close import with_adj_close
+from utils.trading_calendar import group_by_market
 
 logger = logging.getLogger(__name__)
 
@@ -195,30 +196,43 @@ class YFinanceClient(BaseDataSourceClient):
             
             # 使用yfinance的download方法进行批量下载（性能更优）
             interval = self._convert_period(period)
-            #按照batch_size分组防止yfinance频率限制
-            yf_symbols = [yf_symbol[i:i + batch_size] for i in 
-                            range(0, len(yf_symbol), batch_size)]
-            # 批量下载数据（多线程模式）
-            batch_data = pd.DataFrame()
-            for symbols_batch in yf_symbols:
-                temp_data = yf.download(
-                    symbols_batch,
-                    start=start_date,
-                    end=end_date,
-                    interval=interval,
-                    auto_adjust=adjusted,
-                    threads=True,  # 启用多线程
-                    group_by='ticker'  # 按股票代码分组
-                )
-                if temp_data.empty:
-                    continue
-                batch_data = temp_data if batch_data.empty else pd.concat([batch_data, temp_data])
 
-            batch_data = batch_data.stack(level=0, future_stack=True) # 转换为多级索引
-            batch_data.index.names = ['time_key', 'code']
+            # 先按市场分组，再在组内按 batch_size 分批：
+            # 不同市场的 naive 分钟时间不能进同一次 download，否则会被对齐到
+            # 同一时间轴，产生跨市场 NaN 网格。
+            frames: List[pd.DataFrame] = []
+            for market_symbols in group_by_market(yf_symbol).values():
+                for i in range(0, len(market_symbols), batch_size):
+                    symbols_batch = market_symbols[i:i + batch_size]
+                    temp_data = yf.download(
+                        symbols_batch,
+                        start=start_date,
+                        end=end_date,
+                        interval=interval,
+                        auto_adjust=adjusted,
+                        threads=True,  # 启用多线程
+                        group_by='ticker',  # 按股票代码分组
+                        ignore_tz=True,  # 分钟线也降为 naive 市场本地时间，与 futu 对齐
+                        rounding=True,   # 按市场 priceHint 取整，去掉 float32 噪声
+                    )
+                    if temp_data.empty:
+                        continue
+                    # 每批先压成长表再合并，避免分批/跨市场并集索引产生 NaN 行
+                    temp_data = temp_data.stack(level=0, future_stack=True)
+                    temp_data.index.names = ['time_key', 'code']
+                    frames.append(temp_data.dropna(how='all'))
+
+            if not frames:
+                return pd.DataFrame()
+
+            batch_data = pd.concat(frames, axis=0)
             result = self._process_dataframe(batch_data)
             result = with_adj_close(result)      # 源给的 Adj Close 是真值，不能抹掉
-            return result[['open', 'high', 'low', 'close', 'volume', 'adj_close']]
+            # 分批 concat 后索引不再有序，统一按 (time_key, code) 排序，与 futu 对齐
+            result = result[['open', 'high', 'low', 'close', 'volume', 'adj_close']].sort_index()
+            # 清掉 yf.download 残留的列轴名 'Price'，与 futu 的 columns.name=None 对齐
+            result.columns.name = None
+            return result
             
         except Exception as e:
             # 如果批量下载失败，直接抛出异常

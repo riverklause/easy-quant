@@ -55,6 +55,18 @@ async def get_historical_data():
 asyncio.run(get_historical_data())
 ```
 
+**返回数据格式**
+
+历史数据（单票与批量）统一为：
+
+- 列：`['open', 'high', 'low', 'close', 'volume', 'adj_close']`，顺序固定，`columns.name` 为 `None`；
+- 索引：`MultiIndex(time_key, code)`，按 `(time_key, code)` 升序；
+- `time_key`：naive 市场本地时间（日线为零点，分钟线为交易所墙钟时间），不带时区；
+- `adj_close`：yfinance 为源真值，futu 在不复权时为 `NaN`，使用前应按复权因子重算；
+- 批量下载已按市场分组，不同市场不会混在同一次请求里。
+
+跨市场分钟线不能直接按 `time_key` 对齐，详见 [数据模块开发指南](数据模块开发指南.md#返回数据格式与跨市场对齐约定)。
+
 ### 批量数据获取
 
 ```python
@@ -76,6 +88,8 @@ async def get_batch_data():
 
 asyncio.run(get_batch_data())
 ```
+
+返回字典以调用方传入的原始代码为键。不同市场会先分组再下载，`batch_size` 按单个市场生效；每个值仍是统一的 `(time_key, code)` 索引格式。
 
 ### 基本面数据获取
 
